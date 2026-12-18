@@ -26,6 +26,7 @@ jobs:
 
       - name: Sync AERA Manifest & Alioth Device Tree
         run: |
+          set -e
           mkdir -p ~/aera
           cd ~/aera
           git config --global user.name "Builder"
@@ -37,21 +38,49 @@ jobs:
 
       - name: Build AERA Recovery (bootimage / recoveryimage)
         run: |
+          set -e
           cd ~/aera
-          export AERA_BUILD_DEVICE=alioth
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_RECOVERY_SYSTEM_PARTITION="/dev/block/mapper/system"
           export FOX_RECOVERY_VENDOR_PARTITION="/dev/block/mapper/vendor"
 
-          # Missing gsi_keys.mk workaround for Android 16 recovery tree
+          # Workaround 1: missing gsi_keys.mk
           mkdir -p build/make/target/product
-          if [ ! -f build/make/target/product/gsi_keys.mk ]; then
-            touch build/make/target/product/gsi_keys.mk
-          fi
-          sed -i '/gsi_keys\.mk/d' device/xiaomi/alioth/device.mk device/xiaomi/alioth/twrp_alioth.mk 2>/dev/null || true
+          touch build/make/target/product/gsi_keys.mk
+          find device/xiaomi/alioth -type f -name "*.mk" -exec sed -i '/gsi_keys\.mk/d' {} +
+
+          # Workaround 2: obsolete BOARD_BUILD_SYSTEM_ROOT_IMAGE in Android 16 recovery tree
+          find device/xiaomi/alioth -type f -name "*.mk" -exec sed -i '/BOARD_BUILD_SYSTEM_ROOT_IMAGE/d' {} +
+
+          # Inspect device tree lunch entries for debugging
+          echo "=== AndroidProducts.mk ==="
+          cat device/xiaomi/alioth/AndroidProducts.mk || true
+          echo "=== mk files ==="
+          ls -la device/xiaomi/alioth/*.mk || true
 
           source build/envsetup.sh
-          lunch twrp_alioth-eng || lunch twrp_alioth-bp2a-eng || lunch omni_alioth-eng || true
+
+          # Try known lunch combos first; if none match, try defining twrp_alioth in AndroidProducts.mk
+          LUNCH_OK=0
+          for combo in \
+            "twrp_alioth-trunk_staging-eng" \
+            "aera_alioth-trunk_staging-eng" \
+            "omni_alioth-trunk_staging-eng" \
+            "twrp_alioth-eng" \
+            "omni_alioth-eng"
+          do
+            if lunch "$combo"; then
+              LUNCH_OK=1
+              break
+            fi
+          done
+
+          if [ "$LUNCH_OK" -eq 0 ]; then
+            echo "No matching lunch target found in OrangeFox alioth tree. Checking PRODUCT_CHOICES..."
+            grep -rn "PRODUCT_MAKEFILES\|COMMON_LUNCH_CHOICES" device/xiaomi/alioth/ || true
+            exit 1
+          fi
+
           mka bootimage || mka recoveryimage
 
       - name: Upload Recovery Image
