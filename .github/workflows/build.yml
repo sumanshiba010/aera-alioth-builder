@@ -19,7 +19,7 @@ jobs:
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3
+          sudo apt-get install -y bc bison build-essential ccache flex g++-multilib gcc-multilib git git-lfs gnupg
           mkdir -p ~/bin
           curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
           chmod a+x ~/bin/repo
@@ -32,6 +32,7 @@ jobs:
           git config --global user.email "builder@example.com"
           ~/bin/repo init --depth=1 -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0
           ~/bin/repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+          rm -rf device/xiaomi/alioth
           git clone --depth=1 https://gitlab.com/OrangeFox/device/alioth.git device/xiaomi/alioth
 
       - name: Build AERA Recovery (bootimage / recoveryimage)
@@ -41,12 +42,24 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_RECOVERY_SYSTEM_PARTITION="/dev/block/mapper/system"
           export FOX_RECOVERY_VENDOR_PARTITION="/dev/block/mapper/vendor"
+
+          # Missing gsi_keys.mk workaround for Android 16 recovery tree
+          mkdir -p build/make/target/product
+          if [ ! -f build/make/target/product/gsi_keys.mk ]; then
+            touch build/make/target/product/gsi_keys.mk
+          fi
+          sed -i '/gsi_keys\.mk/d' device/xiaomi/alioth/device.mk device/xiaomi/alioth/twrp_alioth.mk 2>/dev/null || true
+
           source build/envsetup.sh
-          lunch twrp_alioth-eng || lunch twrp_alioth-bp2a-eng
-          mka bootimage
+          lunch twrp_alioth-eng || lunch twrp_alioth-bp2a-eng || lunch omni_alioth-eng || true
+          mka bootimage || mka recoveryimage
 
       - name: Upload Recovery Image
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: AERA-Recovery-alioth
-          path: ~/aera/out/target/product/alioth/*.img
+          path: |
+            /home/runner/aera/out/target/product/alioth/*.img
+            /home/runner/aera/out/target/product/alioth/*.zip
+          if-no-files-found: ignore
